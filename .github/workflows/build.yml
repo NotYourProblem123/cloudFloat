@@ -14,24 +14,23 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract uploaded source ZIP
-        shell: bash
+      - name: Extract source ZIP
         run: |
           set -e
-          if [ -f cloudFloat-source.zip ]; then
-            mkdir -p /tmp/cloudfloat-src
-            unzip -oq cloudFloat-source.zip -d /tmp/cloudfloat-src
-            if [ -d /tmp/cloudfloat-src/cloudFloat ]; then
-              cp -a /tmp/cloudfloat-src/cloudFloat/. .
-            else
-              cp -a /tmp/cloudfloat-src/. .
-            fi
-          fi
-          test -f settings.gradle
-          test -f app/build.gradle
+          ZIP=""
+          for f in cloudFloat-source-v3.zip cloudFloat-source-v2.zip cloudFloat-source.zip; do
+            if [ -f "$f" ]; then ZIP="$f"; break; fi
+          done
+          test -n "$ZIP" || { echo "Source ZIP not found"; exit 1; }
+          mkdir -p /tmp/cloudfloat-src
+          unzip -oq "$ZIP" -d /tmp/cloudfloat-src
+          ROOT="$(find /tmp/cloudfloat-src -name settings.gradle -o -name settings.gradle.kts | head -n 1)"
+          test -n "$ROOT" || { echo "settings.gradle not found in ZIP"; exit 1; }
+          PROJECT_DIR="$(dirname "$ROOT")"
+          cp -a "$PROJECT_DIR"/. .
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -39,40 +38,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK licenses and install packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$SDK_ROOT" ]; then
-            echo "Android SDK path is not configured on this runner."
-            exit 1
-          fi
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found under $SDK_ROOT/cmdline-tools"
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build debug APK
-        run: gradle --no-daemon --stacktrace assembleDebug
-
-      - name: Prepare APK
-        run: |
-          set -e
-          mkdir -p output
-          cp app/build/outputs/apk/debug/app-debug.apk output/cloudFloat.apk
+        run: gradle --no-daemon clean assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: cloudFloat-apk
-          path: output/cloudFloat.apk
-          if-no-files-found: error
+          path: app/build/outputs/apk/debug/app-debug.apk
