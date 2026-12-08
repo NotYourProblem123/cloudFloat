@@ -1,4 +1,3 @@
-
 name: Build cloudFloat APK
 
 on:
@@ -19,12 +18,20 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Extract uploaded source ZIP
+        shell: bash
         run: |
+          set -e
           if [ -f cloudFloat-source.zip ]; then
             mkdir -p /tmp/cloudfloat-src
             unzip -oq cloudFloat-source.zip -d /tmp/cloudfloat-src
-            cp -a /tmp/cloudfloat-src/cloudFloat/. .
+            if [ -d /tmp/cloudfloat-src/cloudFloat ]; then
+              cp -a /tmp/cloudfloat-src/cloudFloat/. .
+            else
+              cp -a /tmp/cloudfloat-src/. .
+            fi
           fi
+          test -f settings.gradle
+          test -f app/build.gradle
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -32,19 +39,34 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses and install packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "Android SDK path is not configured on this runner."
+            exit 1
+          fi
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace assembleDebug
 
       - name: Prepare APK
         run: |
+          set -e
           mkdir -p output
           cp app/build/outputs/apk/debug/app-debug.apk output/cloudFloat.apk
 
@@ -53,3 +75,4 @@ jobs:
         with:
           name: cloudFloat-apk
           path: output/cloudFloat.apk
+          if-no-files-found: error
